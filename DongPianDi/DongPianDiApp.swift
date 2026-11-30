@@ -13,10 +13,17 @@ struct DongPianDiApp: App {
     }
 }
 
-/// 全局状态：负责登录探测、主题、频道切换
+/// 播放目标
+struct PlayerTarget: Identifiable, Equatable {
+    let id = UUID()
+    let url: URL
+    let title: String
+}
+
+/// 全局状态
 @MainActor
 final class AppState: ObservableObject {
-    /// 站点主地址（如需换域名，只改这里）
+    /// 站点主地址（换域名只改这里）
     static let baseURL = URL(string: "https://dongpian16.com")!
 
     @Published var currentChannel: Channel = .aiSearch
@@ -26,10 +33,33 @@ final class AppState: ObservableObject {
     @Published var canGoForward = false
     @Published var isLoggedIn = false
     @Published var showLoginSheet = false
+    @Published var showSettings = false
+    @Published var showDownloads = false
 
-    /// 需要网页把登录态同步回来时用
+    /// 原生播放器目标
+    @Published var playerTarget: PlayerTarget?
+    @Published var currentTitle = "懂片帝"
+
+    private var lastPlayedURL: String?
+
     func markLoggedIn(_ value: Bool) {
         isLoggedIn = value
+    }
+
+    /// 打开原生播放器（同一地址短时间内不重复弹）
+    func openNativePlayer(url: URL, title: String) {
+        // 去重：同一 m3u8 在 2 秒内重复上报只处理一次
+        let key = url.absoluteString
+        if key == lastPlayedURL, playerTarget != nil { return }
+        lastPlayedURL = key
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+            if self?.lastPlayedURL == key { self?.lastPlayedURL = nil }
+        }
+        playerTarget = PlayerTarget(url: url, title: title.isEmpty ? "正在播放" : title)
+    }
+
+    func closePlayer() {
+        playerTarget = nil
     }
 }
 
@@ -45,15 +75,14 @@ enum Channel: String, CaseIterable, Identifiable {
 
     var id: String { rawValue }
 
-    /// 站点路由（依据 catalog_ui.channels 的 key 推断）
     var path: String {
         switch self {
-        case .aiSearch:  return "/"
-        case .updates:   return "/updates"
-        case .series:    return "/catalog/series"
-        case .movie:     return "/catalog/movie"
-        case .anime:     return "/catalog/anime"
-        case .variety:   return "/catalog/variety"
+        case .aiSearch:   return "/"
+        case .updates:    return "/updates"
+        case .series:     return "/catalog/series"
+        case .movie:      return "/catalog/movie"
+        case .anime:      return "/catalog/anime"
+        case .variety:    return "/catalog/variety"
         case .shortDrama: return "/catalog/short_drama"
         }
     }
