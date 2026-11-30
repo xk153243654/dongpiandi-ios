@@ -2,10 +2,11 @@ import SwiftUI
 import AVKit
 import AVFoundation
 
-/// 原生播放器：对齐官方 App 的 NativePortrait/LandscapePlayerActivity
+/// 原生播放器
 struct PlayerScreen: View {
     let url: URL
     let title: String
+    let dramaKey: String
     let onClose: () -> Void
 
     @StateObject private var model = PlayerModel()
@@ -17,21 +18,41 @@ struct PlayerScreen: View {
             PlayerLayerView(player: model.player)
                 .ignoresSafeArea()
 
-            // 手势层
             PlayerGestureLayer(model: model)
 
-            // 控制层
             if model.showControls {
-                PlayerControls(model: model, title: title, onClose: onClose)
-                    .transition(.opacity)
+                PlayerControls(
+                    model: model,
+                    title: title,
+                    onClose: onClose,
+                    onSkipIntro: { model.markIntroHere() },
+                    onSkipOutro: { model.markOutroHere() },
+                    onReplayWeb: { model.requestWebPlayback() }
+                )
+                .transition(.opacity)
             }
 
-            // 加载与错误
             if model.isBuffering {
                 ProgressView()
                     .progressViewStyle(.circular)
                     .tint(.white)
                     .scaleEffect(1.4)
+            }
+
+            // 片尾自动跳转提示
+            if let tip = model.autoNextTip {
+                VStack {
+                    Spacer()
+                    Text(tip)
+                        .font(.system(size: 13, weight: .medium))
+                        .padding(.horizontal, 16).padding(.vertical, 10)
+                        .background(.ultraThinMaterial)
+                        .clipShape(Capsule())
+                        .foregroundStyle(.white)
+                        .padding(.bottom, 120)
+                    Spacer()
+                }
+                .transition(.opacity)
             }
 
             if let err = model.errorMessage {
@@ -54,7 +75,7 @@ struct PlayerScreen: View {
             }
         }
         .statusBarHidden(true)
-        .onAppear { model.load(url, title: title) }
+        .onAppear { model.load(url, title: title, dramaKey: dramaKey) }
         .onDisappear { model.teardown() }
     }
 }
@@ -93,15 +114,24 @@ final class PlayerModel: ObservableObject {
     @Published var videoGravity: AVLayerVideoGravity = .resizeAspect
     @Published var errorMessage: String?
 
+    /// 片头片尾当前标记（驱动按钮态）
+    @Published var introEnd: Double?
+    @Published var outroStart: Double?
+    @Published var autoNextTip: String?
+
     private var url: URL?
+    private var dramaKey: String = ""
     private var timeObserver: Any?
     private var statusObs: NSKeyValueObservation?
     private var rateObs: NSKeyValueObservation?
     private var hideTask: Task<Void, Never>?
     private var endObs: NSObjectProtocol?
+    private var didApplyIntro = false
+    private var didFireOutro = false
+    private var seekBackTask: Task<Void, Never>?
 
-    /// 官方 App 的倍速档位：极慢 / 较慢 / 标准 / 较快 / 极快 / 极快+
     static let rates: [Float] = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0]
+
     static func rateLabel(_ r: Float) -> String {
         switch r {
         case 0.5:  return "0.5×"
@@ -115,9 +145,20 @@ final class PlayerModel: ObservableObject {
         }
     }
 
-    func load(_ url: URL, title: String) {
+    // MARK: 加载
+    func load(_ url: URL, title: String, dramaKey: String) {
         self.url = url
+        self.dramaKey = dramaKey
         errorMessage = nil
+        didApplyIntro = false
+        didFireOutro = false
+        autoNextTip = nil
+
+        // 读已有标记
+        let m = EpisodeMarkStore.shared.mark(for: dramaKey)
+        introEnd = m.introEnd
+        outroStart = m.outroStart
+
         let item = AVPlayerItem(url: url)
         item.preferredForwardBufferDuration = 4
         player.replaceCurrentItem(with: item)
@@ -130,6 +171,7 @@ final class PlayerModel: ObservableObject {
                 case .readyToPlay:
                     self.duration = it.duration.seconds.isFinite ? it.duration.seconds : 0
                     self.isBuffering = false
+                    self.applyIntroIfNeeded()
                     self.play()
                 case .failed:
                     self.isBuffering = false
@@ -152,22 +194,112 @@ final class PlayerModel: ObservableObject {
                 if self.duration == 0, let d = self.player.currentItem?.duration.seconds, d.isFinite {
                     self.duration = d
                 }
+                self.checkOutro()
             }
         }
 
         endObs = NotificationCenter.default.addObserver(
             forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main
         ) { [weak self] _ in
-            Task { @MainActor in self?.isPlaying = false }
+            Task { @MainActor in
+                self?.isPlaying = false
+                self?.handleEnded()
+            }
         }
 
         scheduleHide()
     }
 
+    /// 应用「跳过片头」：从记录的片头结束点开始
+    private func applyIntroIfNeeded() {
+        guard !didApplyIntro, let intro = introEnd, intro > 0, intro < duration - 3 else { return }
+        didApplyIntro = true
+        seek(to: intro)
+        autoNextTip = "已跳到片头 \(TimeFormat.clock(intro))"
+        clearTipLater()
+    }
+
+    /// 检测「跳过片尾」
+    private func checkOutro() {
+        guard !didFireOutro, let outro = outroStart, outro > 0, duration > 0 else { return }
+        guard currentTime >= outro else { return }
+        didFireOutro = true
+        autoNextTip = "片尾已到，正在播放下一集"
+        requestNextEpisode()
+        clearTipLater()
+    }
+
+    /// 播放结束
+    private func handleEnded() {
+        if outroStart == nil {
+            // 没设片尾：按正常结束处理，也尝试下一集
+            autoNextTip = "本集结束，正在播放下一集"
+            requestNextEpisode()
+            clearTipLater()
+        }
+    }
+
+    private func clearTipLater() {
+        Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 2_600_000_000)
+            await MainActor.run { self?.autoNextTip = nil }
+        }
+    }
+
+    // MARK: 片头片尾打点
+    /// 按「片头」：记录当前秒数为片头结束点；再按一次取消
+    func markIntroHere() {
+        if introEnd != nil {
+            introEnd = nil
+            EpisodeMarkStore.shared.setIntro(nil, for: dramaKey)
+            autoNextTip = "已取消片头标记"
+        } else {
+            let t = currentTime
+            introEnd = t
+            EpisodeMarkStore.shared.setIntro(t, for: dramaKey)
+            autoNextTip = "片头记在 \(TimeFormat.clock(t))"
+        }
+        clearTipLater()
+        scheduleHide()
+    }
+
+    /// 按「片尾」：记录当前秒数为片尾开始点；再按一次取消
+    func markOutroHere() {
+        if outroStart != nil {
+            outroStart = nil
+            EpisodeMarkStore.shared.setOutro(nil, for: dramaKey)
+            autoNextTip = "已取消片尾标记"
+        } else {
+            let t = currentTime
+            outroStart = t
+            EpisodeMarkStore.shared.setOutro(t, for: dramaKey)
+            didFireOutro = false
+            autoNextTip = "片尾记在 \(TimeFormat.clock(t))"
+        }
+        clearTipLater()
+        scheduleHide()
+    }
+
+    /// 回到网页播放（用于看弹幕）
+    func requestWebPlayback() {
+        player.pause()
+        NotificationCenter.default.post(name: .requestWebPlayback, object: nil)
+    }
+
+    /// 请求播下一集（由 WebContainer 执行网页里的「下一集」）
+    func requestNextEpisode() {
+        player.pause()
+        NotificationCenter.default.post(name: .requestNextEpisode, object: nil)
+    }
+
+    // MARK: 播放控制
     func play() {
         player.play()
         player.rate = rate
         isPlaying = true
+        if didFireOutro {
+            // 片尾已触发过，继续播放时不再重复跳
+        }
         scheduleHide()
     }
 
@@ -181,9 +313,10 @@ final class PlayerModel: ObservableObject {
     func toggle() { isPlaying ? pause() : play() }
 
     func seek(to seconds: Double) {
-        let t = CMTime(seconds: max(0, seconds), preferredTimescale: 600)
-        player.seek(to: t, toleranceBefore: .zero, toleranceAfter: .zero)
-        currentTime = seconds
+        let clamped = max(0, min(seconds, max(0, duration - 0.3)))
+        player.seek(to: CMTime(seconds: clamped, preferredTimescale: 600),
+                    toleranceBefore: .zero, toleranceAfter: .zero)
+        currentTime = clamped
     }
 
     func setRate(_ r: Float) {
@@ -202,8 +335,9 @@ final class PlayerModel: ObservableObject {
 
     func reload() {
         guard let u = url else { return }
+        let k = dramaKey
         teardown(keepUI: true)
-        load(u, title: "")
+        load(u, title: "", dramaKey: k)
     }
 
     func scheduleHide() {
@@ -220,6 +354,7 @@ final class PlayerModel: ObservableObject {
 
     func teardown(keepUI: Bool = false) {
         hideTask?.cancel()
+        seekBackTask?.cancel()
         if let o = timeObserver { player.removeTimeObserver(o); timeObserver = nil }
         if let e = endObs { NotificationCenter.default.removeObserver(e); endObs = nil }
         statusObs?.invalidate(); statusObs = nil
@@ -231,4 +366,10 @@ final class PlayerModel: ObservableObject {
             isBuffering = true
         }
     }
+}
+
+// MARK: - 通知
+extension Notification.Name {
+    static let requestNextEpisode = Notification.Name("requestNextEpisode")
+    static let requestWebPlayback = Notification.Name("requestWebPlayback")
 }
