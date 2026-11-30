@@ -18,6 +18,8 @@ struct PlayerTarget: Identifiable, Equatable {
     let id = UUID()
     let url: URL
     let title: String
+    /// 「剧」的唯一键，用于片头片尾记忆
+    let dramaKey: String
 }
 
 /// 全局状态
@@ -35,6 +37,10 @@ final class AppState: ObservableObject {
     @Published var showLoginSheet = false
     @Published var showSettings = false
     @Published var showDownloads = false
+    /// 网页播放模式（用于看弹幕，开启后不再拦截成原生播放器）
+    @Published var webPlaybackMode: Bool {
+        didSet { UserDefaults.standard.set(webPlaybackMode, forKey: "dsh.dongpiandi.webPlaybackMode") }
+    }
 
     /// 原生播放器目标
     @Published var playerTarget: PlayerTarget?
@@ -42,12 +48,16 @@ final class AppState: ObservableObject {
 
     private var lastPlayedURL: String?
 
+    init() {
+        webPlaybackMode = UserDefaults.standard.bool(forKey: "dsh.dongpiandi.webPlaybackMode")
+    }
+
     func markLoggedIn(_ value: Bool) {
         isLoggedIn = value
     }
 
     /// 打开原生播放器（同一地址短时间内不重复弹）
-    func openNativePlayer(url: URL, title: String) {
+    func openNativePlayer(url: URL, title: String, currentPageURL: URL? = nil) {
         // 去重：同一 m3u8 在 2 秒内重复上报只处理一次
         let key = url.absoluteString
         if key == lastPlayedURL, playerTarget != nil { return }
@@ -55,7 +65,8 @@ final class AppState: ObservableObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
             if self?.lastPlayedURL == key { self?.lastPlayedURL = nil }
         }
-        playerTarget = PlayerTarget(url: url, title: title.isEmpty ? "正在播放" : title)
+        let dk = EpisodeMarkStore.dramaKey(from: currentPageURL, title: title)
+        playerTarget = PlayerTarget(url: url, title: title.isEmpty ? "正在播放" : title, dramaKey: dk)
     }
 
     func closePlayer() {
