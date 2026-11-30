@@ -111,22 +111,32 @@ struct PlayerControls: View {
                         .foregroundStyle(.white.opacity(0.85))
                 }
 
-                // 第一行功能：片头 / 片尾 / 倍速 / 画面 / 网页弹幕
+                // 第一行：片头 / 片尾 —— 固定不滚动，保证永远可见
+                HStack(spacing: 10) {
+                    markButton(
+                        label: "片头",
+                        value: model.introEnd,
+                        activeColor: Theme.accent,
+                        action: onSkipIntro
+                    )
+                    markButton(
+                        label: "片尾",
+                        value: model.outroStart,
+                        activeColor: .red,
+                        action: onSkipOutro
+                    )
+                    Spacer(minLength: 0)
+                    Text(model.introEnd == nil && model.outroStart == nil
+                         ? "播到位置点一下即可记录"
+                         : "下次自动跳过")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.white.opacity(0.55))
+                }
+                .frame(height: 32)
+
+                // 第二行：倍速 / 画面 / 网页弹幕 / PiP / AirPlay
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 10) {
-                        markButton(
-                            label: "片头",
-                            value: model.introEnd,
-                            activeColor: Theme.accent,
-                            action: onSkipIntro
-                        )
-                        markButton(
-                            label: "片尾",
-                            value: model.outroStart,
-                            activeColor: .red,
-                            action: onSkipOutro
-                        )
-
                         pill(
                             icon: "speedometer",
                             text: PlayerModel.rateLabel(model.rate)
