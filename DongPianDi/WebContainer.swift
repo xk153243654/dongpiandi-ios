@@ -128,6 +128,27 @@ struct WebContainer: UIViewRepresentable {
     })();
     """
 
+    /// 点击网页里的「下一集」。多选择器兜底。
+    static let nextEpisodeJS = """
+    (function(){
+      var T = ['下一集','下集','下一个','下一话','下一話','下一期','Next','next episode'];
+      function txt(el){ return ((el.innerText||el.textContent||'')+'').trim(); }
+      var all = document.querySelectorAll('button,a,[role=button],div,span,li');
+      for (var i=0;i<all.length;i++){
+        var t = txt(all[i]);
+        if (!t || t.length > 12) continue;
+        for (var k=0;k<T.length;k++){
+          if (t === T[k] || t.indexOf(T[k]) === 0){
+            try{ all[i].click(); return 'clicked:'+t; }catch(e){}
+          }
+        }
+      }
+      var aria = document.querySelector('[aria-label*="下一集"],[title*="下一集"],[class*="next"],[id*="next"]');
+      if (aria){ try{ aria.click(); return 'clicked:aria'; }catch(e){} }
+      return 'not-found';
+    })();
+    """
+
     // MARK: - Coordinator
     final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
         private let app: AppState
@@ -159,6 +180,23 @@ struct WebContainer: UIViewRepresentable {
             observers.append(nc.addObserver(forName: .reload, object: nil, queue: .main) { [weak self] _ in
                 self?.web?.reload()
             })
+
+            // 片尾到达 → 点网页里的「下一集」
+            observers.append(nc.addObserver(forName: .requestNextEpisode, object: nil, queue: .main) { [weak self] _ in
+                self?.app.closePlayer()
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+                    self?.web?.evaluateJavaScript(Self.nextEpisodeJS) { _, _ in }
+                }
+            })
+
+            // 回到网页播放（看弹幕）
+            observers.append(nc.addObserver(forName: .requestWebPlayback, object: nil, queue: .main) { [weak self] _ in
+                self?.app.closePlayer()
+                self?.app.webPlaybackMode = true
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+                    self?.web?.evaluateJavaScript("document.querySelectorAll('video').forEach(function(v){try{v.play();}catch(e){}});") { _, _ in }
+                }
+            })
         }
 
         deinit { observers.forEach { NotificationCenter.default.removeObserver($0) } }
@@ -166,6 +204,9 @@ struct WebContainer: UIViewRepresentable {
         // MARK: 原生播放器桥
         func userContentController(_ userContentController: WKUserContentController,
                                    didReceive message: WKScriptMessage) {
+            // 网页播放模式：不拦截，交给网页自己的播放器（可看弹幕）
+            if app.webPlaybackMode { return }
+
             guard message.name == "nativePlayer",
                   let body = message.body as? [String: Any],
                   let raw = body["url"] as? String,
@@ -177,7 +218,7 @@ struct WebContainer: UIViewRepresentable {
             )
             // 交给原生播放器
             DispatchQueue.main.async {
-                self.app.openNativePlayer(url: url, title: self.app.currentTitle)
+                self.app.openNativePlayer(url: url, title: self.app.currentTitle, currentPageURL: self.web?.url)
             }
         }
 
