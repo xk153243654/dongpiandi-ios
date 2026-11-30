@@ -1,11 +1,15 @@
 import SwiftUI
 import AVKit
+import MediaPlayer
 
-// MARK: - 播放器控制层（对齐官方播放器布局）
+// MARK: - 播放器控制层
 struct PlayerControls: View {
     @ObservedObject var model: PlayerModel
     let title: String
     let onClose: () -> Void
+    let onSkipIntro: () -> Void
+    let onSkipOutro: () -> Void
+    let onReplayWeb: () -> Void
 
     @State private var scrubbing = false
     @State private var scrubValue: Double = 0
@@ -13,8 +17,8 @@ struct PlayerControls: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            // 顶部栏
-            HStack(spacing: 14) {
+            // 顶部
+            HStack(spacing: 12) {
                 Button(action: onClose) {
                     Image(systemName: "chevron.left")
                         .font(.system(size: 19, weight: .semibold))
@@ -36,36 +40,48 @@ struct PlayerControls: View {
 
             Spacer()
 
-            // 中央控制
+            // 中央
             HStack(spacing: 46) {
                 Button { model.seek(to: model.currentTime - 15) } label: {
-                    Image(systemName: "gobackward.15")
-                        .font(.system(size: 30, weight: .light))
+                    Image(systemName: "gobackward.15").font(.system(size: 29, weight: .light))
                 }
                 Button { model.toggle() } label: {
                     Image(systemName: model.isPlaying ? "pause.fill" : "play.fill")
                         .font(.system(size: 46))
                 }
                 Button { model.seek(to: model.currentTime + 15) } label: {
-                    Image(systemName: "goforward.15")
-                        .font(.system(size: 30, weight: .light))
+                    Image(systemName: "goforward.15").font(.system(size: 29, weight: .light))
                 }
             }
             .foregroundStyle(.white)
 
             Spacer()
 
-            // 底部栏
             VStack(spacing: 10) {
                 // 进度条
                 HStack(spacing: 10) {
-                    Text(fmt(scrubbing ? scrubValue : model.currentTime))
+                    Text(TimeFormat.clock(scrubbing ? scrubValue : model.currentTime))
                         .font(.system(size: 12, weight: .medium).monospacedDigit())
                         .foregroundStyle(.white.opacity(0.85))
 
                     GeometryReader { geo in
                         ZStack(alignment: .leading) {
                             Capsule().fill(.white.opacity(0.25)).frame(height: 4)
+
+                            // 片头/片尾区间标记
+                            if let o = model.outroStart, model.duration > 0 {
+                                let x = geo.size.width * min(1, max(0, o / model.duration))
+                                Rectangle().fill(Color.red.opacity(0.55))
+                                    .frame(width: 2, height: 12)
+                                    .offset(x: x - 1)
+                            }
+                            if let i = model.introEnd, model.duration > 0 {
+                                let x = geo.size.width * min(1, max(0, i / model.duration))
+                                Rectangle().fill(Theme.accent.opacity(0.8))
+                                    .frame(width: 2, height: 12)
+                                    .offset(x: x - 1)
+                            }
+
                             Capsule().fill(Theme.accent)
                                 .frame(width: max(0, geo.size.width * progressValue), height: 4)
                             Circle().fill(Theme.accent)
@@ -90,57 +106,65 @@ struct PlayerControls: View {
                     }
                     .frame(height: 22)
 
-                    Text(fmt(model.duration))
+                    Text(TimeFormat.clock(model.duration))
                         .font(.system(size: 12, weight: .medium).monospacedDigit())
                         .foregroundStyle(.white.opacity(0.85))
                 }
 
-                // 功能按钮行
-                HStack(spacing: 26) {
-                    // 倍速
-                    Button {
-                        withAnimation { showRatePanel.toggle() }
-                        model.scheduleHide()
-                    } label: {
-                        HStack(spacing: 3) {
-                            Image(systemName: "speedometer").font(.system(size: 15))
-                            Text(PlayerModel.rateLabel(model.rate))
-                                .font(.system(size: 12, weight: .medium))
+                // 第一行功能：片头 / 片尾 / 倍速 / 画面 / 网页弹幕
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 10) {
+                        markButton(
+                            label: "片头",
+                            value: model.introEnd,
+                            activeColor: Theme.accent,
+                            action: onSkipIntro
+                        )
+                        markButton(
+                            label: "片尾",
+                            value: model.outroStart,
+                            activeColor: .red,
+                            action: onSkipOutro
+                        )
+
+                        pill(
+                            icon: "speedometer",
+                            text: PlayerModel.rateLabel(model.rate)
+                        ) {
+                            withAnimation { showRatePanel.toggle() }
+                            model.scheduleHide()
                         }
-                        .foregroundStyle(.white)
-                    }
 
-                    // 画面适应（官方：拉伸/适应/填满）
-                    Button { model.cycleGravity() } label: {
-                        HStack(spacing: 3) {
-                            Image(systemName: gravityIcon).font(.system(size: 15))
-                            Text(gravityLabel).font(.system(size: 12, weight: .medium))
+                        pill(icon: gravityIcon, text: gravityLabel) {
+                            model.cycleGravity()
                         }
-                        .foregroundStyle(.white)
+
+                        pill(icon: "captions.bubble", text: "弹幕") {
+                            onReplayWeb()
+                        }
+
+                        Button { togglePiP() } label: {
+                            Image(systemName: "pip.enter")
+                                .font(.system(size: 15))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 10).padding(.vertical, 7)
+                                .background(Capsule().fill(.white.opacity(0.12)))
+                        }
+
+                        AirPlayButton()
+                            .frame(width: 28, height: 28)
                     }
-
-                    // 画中画
-                    Button { togglePiP() } label: {
-                        Image(systemName: "pip.enter").font(.system(size: 15))
-                            .foregroundStyle(.white)
-                    }
-
-                    // AirPlay 投屏
-                    AirPlayButton()
-                        .frame(width: 26, height: 26)
-
-                    Spacer(minLength: 0)
                 }
+                .frame(height: 34)
             }
-            .padding(.horizontal, 16)
-            .padding(.bottom, 14)
+            .padding(.horizontal, 14)
+            .padding(.bottom, 12)
             .background(
-                LinearGradient(colors: [.clear, .black.opacity(0.7)],
+                LinearGradient(colors: [.clear, .black.opacity(0.72)],
                                startPoint: .top, endPoint: .bottom)
                     .ignoresSafeArea(edges: .bottom)
             )
 
-            // 倍速面板
             if showRatePanel {
                 RatePanel(current: model.rate) { r in
                     model.setRate(r)
@@ -151,6 +175,36 @@ struct PlayerControls: View {
             }
         }
         .onTapGesture { model.scheduleHide() }
+    }
+
+    // 片头/片尾按钮（带已记录时间显示）
+    private func markButton(label: String, value: Double?, activeColor: Color,
+                            action: @escaping () -> Void) -> some View {
+        let active = value != nil
+        return Button(action: action) {
+            HStack(spacing: 3) {
+                Image(systemName: active ? "checkmark.circle.fill" : "circle.dashed")
+                    .font(.system(size: 12, weight: .semibold))
+                Text(active ? "\(label) \(TimeFormat.clock(value!))" : label)
+                    .font(.system(size: 12, weight: .semibold).monospacedDigit())
+            }
+            .padding(.horizontal, 10).padding(.vertical, 7)
+            .background(Capsule().fill(active ? activeColor.opacity(0.28) : Color.white.opacity(0.12)))
+            .overlay(Capsule().stroke(active ? activeColor.opacity(0.85) : .clear, lineWidth: 1))
+            .foregroundStyle(active ? activeColor : .white)
+        }
+    }
+
+    private func pill(icon: String, text: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 3) {
+                Image(systemName: icon).font(.system(size: 12))
+                Text(text).font(.system(size: 12, weight: .medium))
+            }
+            .padding(.horizontal, 10).padding(.vertical, 7)
+            .background(Capsule().fill(.white.opacity(0.12)))
+            .foregroundStyle(.white)
+        }
     }
 
     private var progressValue: Double {
@@ -175,16 +229,7 @@ struct PlayerControls: View {
         }
     }
 
-    private func fmt(_ s: Double) -> String {
-        guard s.isFinite, s >= 0 else { return "00:00" }
-        let t = Int(s)
-        let h = t / 3600, m = (t % 3600) / 60, sec = t % 60
-        return h > 0 ? String(format: "%d:%02d:%02d", h, m, sec)
-                     : String(format: "%02d:%02d", m, sec)
-    }
-
     private func togglePiP() {
-        // 由 PlayerScreen 的 PiP 控制器接管；这里发通知让上层处理
         NotificationCenter.default.post(name: .togglePiP, object: nil)
     }
 }
@@ -215,7 +260,7 @@ private struct RatePanel: View {
     }
 }
 
-// MARK: - AirPlay 按钮
+// MARK: - AirPlay
 struct AirPlayButton: UIViewRepresentable {
     func makeUIView(context: Context) -> AVRoutePickerView {
         let v = AVRoutePickerView()
@@ -227,7 +272,7 @@ struct AirPlayButton: UIViewRepresentable {
     func updateUIView(_ uiView: AVRoutePickerView, context: Context) {}
 }
 
-// MARK: - 手势层（官方：左右滑进度、上下滑音量/亮度）
+// MARK: - 手势层
 struct PlayerGestureLayer: View {
     @ObservedObject var model: PlayerModel
     @State private var startPoint: CGPoint?
@@ -280,38 +325,30 @@ struct PlayerGestureLayer: View {
     private func handle(_ v: DragGesture.Value, size: CGSize) {
         switch mode {
         case .seek:
-            let delta = Double(v.translation.width / size.width) * 120   // 全宽 = 120 秒
+            let delta = Double(v.translation.width / size.width) * 120
             let target = min(max(0, baseValue + delta), max(0, model.duration))
             model.currentTime = target
-            hint = "\(Int(target)) 秒"
-
+            hint = TimeFormat.clock(target)
         case .volume:
             let delta = Double(-v.translation.height / size.height) * 1.2
             let nv = min(max(0, baseValue + delta), 1)
             VolumeControl.shared.set(nv)
             hint = "音量 \(Int(nv * 100))%"
-
         case .brightness:
             let delta = Double(-v.translation.height / size.height) * 1.2
             let nb = min(max(0, baseValue + delta), 1)
             UIScreen.main.brightness = CGFloat(nb)
             hint = "亮度 \(Int(nb * 100))%"
-
         case .none: break
         }
     }
 }
 
-// MARK: - 系统音量控制
-import MediaPlayer
+// MARK: - 音量
 final class VolumeControl {
     static let shared = VolumeControl()
-    private let slider = UISlider(frame: .zero)
-    var value: Float {
-        get { (AVAudioSession.sharedInstance().outputVolume) }
-    }
+    var value: Float { AVAudioSession.sharedInstance().outputVolume }
     func set(_ v: Double) {
-        // iOS 不允许直接改系统音量，用 MPVolumeView 的滑块兜底
         let mpv = MPVolumeView(frame: CGRect(x: -1000, y: -1000, width: 1, height: 1))
         if let s = mpv.subviews.first(where: { $0 is UISlider }) as? UISlider {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.01) {
