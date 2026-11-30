@@ -8,8 +8,7 @@ on:
 jobs:
   build:
     name: Build DongPianDi (unsigned)
-    runs-on: macos-14
-    timeout-minutes: 40
+    runs-on: macos-latest
 
     steps:
       - name: Checkout
