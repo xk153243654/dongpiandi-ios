@@ -14,6 +14,16 @@ struct WebContainer: UIViewRepresentable {
         cfg.websiteDataStore = .default()          // 登录态持久化
         cfg.defaultWebpagePreferences.allowsContentJavaScript = true
 
+        // 原生播放器桥
+        let ucc = WKUserContentController()
+        ucc.add(context.coordinator, name: "nativePlayer")
+        ucc.addUserScript(WKUserScript(
+            source: Self.hookScript,
+            injectionTime: .atDocumentStart,
+            forMainFrameOnly: false
+        ))
+        cfg.userContentController = ucc
+
         let prefs = WKWebpagePreferences()
         prefs.allowsContentJavaScript = true
         cfg.defaultWebpagePreferences = prefs
@@ -40,8 +50,86 @@ struct WebContainer: UIViewRepresentable {
         "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) " +
         "AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
 
+    /// 注入脚本：hook <video> 与 fetch/XHR，抓出真实媒体地址交给原生播放器
+    static let hookScript = """
+    (function(){
+      if (window.__dpHooked) return;
+      window.__dpHooked = true;
+
+      var MEDIA_RE = /\\.(m3u8|mp4|flv|mkv)(\\?|#|$)/i;
+
+      function report(url, kind){
+        try{
+          if (!url || typeof url !== 'string') return;
+          if (!MEDIA_RE.test(url)) return;
+          if (url.startsWith('blob:') || url.startsWith('data:')) return;
+          window.webkit.messageHandlers.nativePlayer.postMessage({
+            type: 'media', url: url, kind: kind || 'unknown'
+          });
+        }catch(e){}
+      }
+
+      // 1) hook video.src 赋值
+      try{
+        var desc = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'src');
+        if (desc && desc.set){
+          Object.defineProperty(HTMLMediaElement.prototype, 'src', {
+            get: desc.get,
+            set: function(v){ report(v, 'video.src'); return desc.set.call(this, v); },
+            configurable: true
+          });
+        }
+      }catch(e){}
+
+      // 2) hook source 标签
+      try{
+        var obs = new MutationObserver(function(muts){
+          muts.forEach(function(m){
+            m.addedNodes && m.addedNodes.forEach(function(n){
+              if (n.tagName === 'SOURCE' && n.src) report(n.src, 'source');
+            });
+          });
+        });
+        obs.observe(document.documentElement, { childList: true, subtree: true });
+      }catch(e){}
+
+      // 3) hook fetch
+      try{
+        var of = window.fetch;
+        window.fetch = function(input, init){
+          try{
+            var u = (typeof input === 'string') ? input : (input && input.url);
+            report(u, 'fetch');
+          }catch(e){}
+          return of.apply(this, arguments);
+        };
+      }catch(e){}
+
+      // 4) hook XHR
+      try{
+        var oo = XMLHttpRequest.prototype.open;
+        XMLHttpRequest.prototype.open = function(method, url){
+          try{ report(url, 'xhr'); }catch(e){}
+          return oo.apply(this, arguments);
+        };
+      }catch(e){}
+
+      // 5) 已有的 video 元素
+      document.addEventListener('DOMContentLoaded', function(){
+        try{
+          Array.prototype.forEach.call(document.querySelectorAll('video'), function(v){
+            if (v.src) report(v.src, 'existing');
+            Array.prototype.forEach.call(v.querySelectorAll('source'), function(s){
+              if (s.src) report(s.src, 'existing-source');
+            });
+          });
+        }catch(e){}
+      });
+    })();
+    """
+
     // MARK: - Coordinator
-    final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate {
+    final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
         private let app: AppState
         private weak var web: WKWebView?
         private var observers: [NSObjectProtocol] = []
@@ -74,6 +162,24 @@ struct WebContainer: UIViewRepresentable {
         }
 
         deinit { observers.forEach { NotificationCenter.default.removeObserver($0) } }
+
+        // MARK: 原生播放器桥
+        func userContentController(_ userContentController: WKUserContentController,
+                                   didReceive message: WKScriptMessage) {
+            guard message.name == "nativePlayer",
+                  let body = message.body as? [String: Any],
+                  let raw = body["url"] as? String,
+                  let url = URL(string: raw) else { return }
+
+            // 暂停网页里的播放，避免声画重叠
+            web?.evaluateJavaScript(
+                "document.querySelectorAll('video').forEach(function(v){try{v.pause();}catch(e){}});"
+            )
+            // 交给原生播放器
+            DispatchQueue.main.async {
+                self.app.openNativePlayer(url: url, title: self.app.currentTitle)
+            }
+        }
 
         // 进度
         func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
@@ -111,7 +217,6 @@ struct WebContainer: UIViewRepresentable {
         }
 
         private func observeProgress(_ webView: WKWebView) {
-            // 用一次轮询把 estimatedProgress 读进 SwiftUI（KVO 在 SwiftUI 封装里较啰嗦）
             guard webView.estimatedProgress < 1 else { return }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
                 guard let self, let web = self.web else { return }
@@ -164,11 +269,11 @@ struct WebContainer: UIViewRepresentable {
             let host = url.host?.lowercased() ?? ""
 
             // 站内放行
-            if host.hasSuffix("dongpian16.com") || host.hasSuffix("dongpiandi.ai") || scheme == "about" {
+            if host.hasSuffix("dongpian16.com") || host.hasSuffix("dongpiandi.ai")
+                || host.hasSuffix("dongpian3.com") || scheme == "about" {
                 decisionHandler(.allow); return
             }
 
-            // 外部 scheme（唤起 App / 商店）交给系统
             if ["http", "https"].contains(scheme) {
                 UIApplication.shared.open(url)
                 decisionHandler(.cancel); return
