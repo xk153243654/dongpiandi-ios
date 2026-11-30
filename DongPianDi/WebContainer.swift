@@ -146,24 +146,11 @@ struct WebContainer: UIViewRepresentable {
         """
     }
 
-    /// 首屏内容自检：返回正文长度
-    static let blankCheckJS = """
-    (function(){
-      try{
-        var r = document.getElementById('root') || document.body;
-        if (!r) return 0;
-        var t = (r.innerText || '').trim();
-        return t.length;
-      }catch(e){ return -1; }
-    })();
-    """
-
     // MARK: - Coordinator
     final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
         private let app: AppState
         private weak var web: WKWebView?
         private var observers: [NSObjectProtocol] = []
-        private var blankRetried = false
 
         init(_ app: AppState) { self.app = app }
 
@@ -261,7 +248,6 @@ struct WebContainer: UIViewRepresentable {
         func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
             app.isLoading = true
             app.progress = 0.1
-            blankRetried = false
             observeProgress(webView)
         }
 
@@ -277,22 +263,6 @@ struct WebContainer: UIViewRepresentable {
             }
             syncNavState(webView)
             detectLogin(webView)
-            checkBlank(webView)
-        }
-
-        /// 首屏空白自检：React 未 hydrate 时自动重载一次
-        private func checkBlank(_ web: WKWebView) {
-            guard !blankRetried else { return }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
-                guard let self else { return }
-                web.evaluateJavaScript(WebContainer.blankCheckJS) { result, _ in
-                    let len = (result as? Int) ?? (result as? Double).map { Int($0) } ?? -1
-                    if len >= 0 && len < 60 && !self.blankRetried {
-                        self.blankRetried = true
-                        web.reload()
-                    }
-                }
-            }
         }
 
         func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
