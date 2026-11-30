@@ -159,7 +159,21 @@ struct SettingsView: View {
 
                 List {
                     Section("播放") {
-                        row("播放器", "AVPlayer（原生）")
+                        Toggle(isOn: Binding(
+                            get: { app.webPlaybackMode },
+                            set: { app.webPlaybackMode = $0 }
+                        )) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("用网页播放器").foregroundStyle(Theme.textPrimary)
+                                Text("开启后可看到网页弹幕，但失去倍速/手势/画中画")
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(Theme.textSecondary)
+                            }
+                        }
+                        .tint(Theme.accent)
+                        .listRowBackground(Theme.surface)
+
+                        row("播放器", app.webPlaybackMode ? "网页 <video>" : "AVPlayer（原生）")
                         row("支持格式", "HLS / MP4")
                         row("投屏", "AirPlay")
                         row("画中画", "支持")
