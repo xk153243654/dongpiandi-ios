@@ -7,83 +7,76 @@
 
 ---
 
-## 版本状态
+## 当前版本：v2.4.0
 
-| 版本 | 状态 | 关键变化 |
-|---|---|---|
-| v1.0.0 | 已发布 | 纯 WebView 外壳 |
-| **v2.0.0** | **当前** | **新增原生播放器、下载管理、设置与诊断** |
+[下载最新 ipa](https://github.com/xk153243654/dongpiandi-ios/releases/latest)
 
-**ipа 下载**：[v2.0.0 Release](https://github.com/xk153243654/dongpiandi-ios/releases/latest)
+| 版本 | 主要变化 |
+|---|---|
+| v1.0.0 | 纯 WebView 外壳 |
+| v2.0.0 | 新增原生播放器、下载管理、设置与诊断 |
+| v2.1.0 | 片头片尾打点、App 图标、弹幕模式 |
+| v2.2.0 | 修栏目 404（改 JS 点击）、修版本号、横屏支持 |
+| v2.3.0 | **修复无限刷新循环**、版本号改动态读取、重建编码损坏的 Extras.swift |
+| **v2.4.0** | **频道栏对齐站点真实结构**、删除不存在的分类入口 |
 
 ---
 
-## v2.0.0 新增与变更
+## v2.4.0 变更详情
 
-### 🎬 原生播放器（核心新增）
+### 频道栏改为站点真实页面
 
-v1.0 的播放完全依赖网页里的 `<video>`，体验受 WKWebView 限制。v2.0 通过 **JS 注入拦截媒体地址**，把视频交给系统 `AVPlayer` 原生播放。
+上一版的频道栏用的是推测的 `/catalog/*` 路由，全部 404。这一版用 Chrome CDP 抓取渲染后的 DOM，实测出站点真实结构：
 
-**拦截实现**（`WebContainer.hookScript`）：
+| 路径 | 实测结果 | 内容 |
+|---|---|---|
+| `/` | ✅ | 首页（AI 找剧 + 热播 + 追剧日历 + 更新流） |
+| `/updates` | ✅ | 追剧周表 |
+| `/short-drama` | ✅ | 短剧 |
+| `/playlists` | ✅ | 片单 |
+| `/me` | ✅ | 我的 |
+| `/player/:id` | ✅ | 播放页 |
+| `/library/series` | ❌ 404 | 不存在 |
+| `/library/movie` | ❌ 404 | 不存在 |
+| `/library/anime` | ❌ 404 | 不存在 |
+| `/library/variety` | ❌ 404 | 不存在 |
+| `/library` | ❌ 404 | 不存在 |
 
-```javascript
-1. hook HTMLMediaElement.prototype.src 的 setter
-2. MutationObserver 监听新增的 <source> 标签
-3. hook window.fetch
-4. hook XMLHttpRequest.open
-        ↓ 正则匹配 .m3u8 / .mp4 / .flv / .mkv
-webkit.messageHandlers.nativePlayer.postMessage({ type:'media', url })
-        ↓
-暂停网页内 <video>，交给原生 AVPlayer
+**底部导航实测只有 4 个**：首页 / 短剧 / 片单 / 我的。
+
+### 「电视剧 / 电影 / 动漫 / 综艺」为什么点不了
+
+DOM 探测结果：
+
+```json
+"keywords": {
+  "电视剧": [{"tag":"H3", "cls":""}],
+  "电影":   [{"tag":"H3", "cls":""}],
+  "动漫":   [{"tag":"H3", "cls":""}],
+  "综艺":   [{"tag":"H3", "cls":""}]
+}
 ```
 
-**播放器功能**（对齐官方 `NativePortrait/LandscapePlayerActivity`）：
+它们只是首页里的 **`<h3>` 区块标题文字**，不是可点击的 tab，也没有对应的列表页。**网站本身就没有分类浏览功能。**
 
-| 功能 | 规格 |
-|---|---|
-| 倍速 | 0.5 / 0.75 / 1.0 / 1.25 / 1.5 / 2.0 / **3.0×**（7 档，命名对齐官方「极慢～极快+」） |
-| 画面适应 | **适应**（aspect）/ **填满**（aspectFill）/ **拉伸**（resize），循环切换 |
-| 手势 | 左右滑 = 进度（全宽 ≈ 120 秒）；上下滑 = 音量 / 亮度（左右半屏区分） |
-| 画中画 | `AVPictureInPictureController` |
-| 投屏 | **AirPlay**（`AVRoutePickerView`，替代官方 DLNA） |
-| 快进快退 | ±15 秒 |
-| 进度条 | 可拖动，实时预览时间 |
-| 控制层 | 3.5 秒无操作自动隐藏 |
-| 缓冲/错误 | 加载指示器 + 错误提示 + 重试 |
+同时，`/v1/runtime/bootstrap` 返回的 `catalog_ui.catalogs` 里虽然定义了 movie / series / anime / variety / short_drama 的筛选条件（题材、地区、语言、年份、排序），但没有对应的前端路由入口——说明该功能未上线或已下线。
 
-### 📥 下载管理（新增）
+### 现在的频道栏
 
-- 入口：底部工具条第 5 个按钮
-- 功能：列出本地已下载文件、显示体积、播放、单条删除、清空全部
-- 存储位置：App 沙盒 `Documents/Downloads/`
-- 支持 **iOS「文件」App** 直接访问（`UIFileSharingEnabled` + `LSSupportsOpeningDocumentsInPlace`）
+```
+首页 / 追剧周表 / 短剧 / 片单 / 我的 / 搜索
+```
 
-### ⚙️ 设置与诊断（新增）
-
-- 入口：底部工具条第 6 个按钮
-- 存储：显示网页缓存占用、一键清除（会同时退出登录）
-- 诊断：设备型号、系统版本、屏幕规格、网络状态、播放器能力、已下载数量，支持系统分享
-
-### 🔧 其他改进
-
-| 项 | v1.0 | v2.0 |
-|---|---|---|
-| 底部按钮 | 5 个 | **7 个**（+ 下载 + 设置） |
-| 域名白名单 | 2 个 | **3 个**（新增 `dongpian3.com`，官方 App 主域） |
-| 后台播放 | ❌ | ✅ `UIBackgroundModes: audio` |
-| 播放去重 | — | ✅ 相同地址 2 秒内不重复弹窗 |
-| iOS 16 兼容 | ⚠️ 用了 iOS 17 API | ✅ 全部降级（`onChange` 单参数、`navigationBarTrailing`） |
+分类需求改由「搜索」承接：点击搜索会自动跳 `/s` 并聚焦站内搜索框。
 
 ---
 
 ## 从官方 APK 逆向出的结构
 
-APK 信息：`DongPianAI_0_1_29_vc30_external_updates_release_20261120_202136.apk`（4.63 MB）
+APK：`DongPianAI_0_1_29_vc30_external_updates_release_20261120_202136.apk`（4.63 MB）
 
-**技术栈判定**：Kotlin + Jetpack Compose + ExoPlayer(Media3)
+**技术栈**：Kotlin + Jetpack Compose + ExoPlayer(Media3)
 > 依据：无 `layout/` XML、仅两个 Compose JNI 库、dex 内含 `HlsMediaSource` / `DashMediaSource`
-
-**Activity 清单与对应实现**：
 
 | 官方 Activity | 本工程实现 |
 |---|---|
@@ -94,24 +87,80 @@ APK 信息：`DongPianAI_0_1_29_vc30_external_updates_release_20261120_202136.ap
 | `NativeLandscapePlayerActivity` | `PlayerScreen`（横屏自适应） |
 | `NativeDownloadManagerActivity` | `DownloadsView` |
 | `AppDiagnosticsActivity` | `DiagView` |
-| `QrScannerActivity`（投屏配对） | **AirPlay**（iOS 原生方案） |
-| `OfflineRecoveryActivity` | — 未实现 |
-| `ParentActivity`（家长控制） | — 未实现 |
+| `QrScannerActivity`（投屏） | **AirPlay** |
+| `OfflineRecoveryActivity` | 未实现 |
+| `ParentActivity`（家长控制） | 未实现 |
 
-**从 dex 提取的 307 条中文文案**，用于对齐功能命名（如「画面已适应」「当前线路播放失败，请重试或选择线路」）。
+从 dex 提取 307 条中文文案用于对齐命名（如「画面已适应」「当前线路播放失败，请重试或选择线路」）。
+
+---
+
+## 功能清单
+
+### 原生播放器
+
+| 功能 | 规格 |
+|---|---|
+| 引擎 | AVPlayer（HLS / MP4） |
+| 拦截方式 | JS hook `HTMLMediaElement.src` / `fetch` / `XHR`，匹配 `.m3u8/.mp4/.flv/.mkv` |
+| 倍速 | 0.5 / 0.75 / 1.0 / 1.25 / 1.5 / 2.0 / 3.0× |
+| 画面适应 | 适应 / 填满 / 拉伸（循环切换） |
+| 手势 | 左右滑 = 进度（全宽 ≈ 120 秒）；上下滑 = 音量 / 亮度 |
+| 快进快退 | ±15 秒 |
+| 画中画 | `AVPictureInPictureController` |
+| 投屏 | AirPlay（`AVRoutePickerView`） |
+| 进度条 | 可拖动，并显示片头/片尾标记线 |
+
+### 片头片尾（手动打点）
+
+播放器底部**固定行**有两个按钮：
+
+```
+[○ 片头]  [○ 片尾]      播到位置点一下即可记录
+```
+
+| 操作 | 效果 |
+|---|---|
+| 按「片头」 | 记录当前秒数为跳过点，按钮变 `✓ 片头 01:35` |
+| 再按一次 | 取消记录 |
+| 按「片尾」 | 记录当前秒数为结束点，按钮变 `✓ 片尾 42:10` |
+| 再按一次 | 取消记录 |
+| 下次播放 | 自动 seek 到片头点 |
+| 播到片尾 | 自动点网页里的「下一集」 |
+
+**记忆维度**：按「剧」不按「集」。从 URL 提取剧 ID（`/player/av_xxx` → `av_xxx`），同一部剧所有集共用。
+
+### 弹幕
+
+原生播放器会全屏覆盖网页，导致网页弹幕不可见。提供两种模式：
+
+| 模式 | 弹幕 | 倍速/手势/画中画 |
+|---|---|---|
+| 原生 AVPlayer（默认） | ❌ | ✅ |
+| 网页播放器 | ✅ | ❌ |
+
+切换入口：播放器底部「弹幕」按钮，或 设置 → 播放 → 用网页播放器。选择会持久化。
+
+### 其他
+
+- 下载管理（本地文件列表 / 播放 / 删除）
+- 设置页（播放模式、片头片尾记录管理、缓存清理）
+- 诊断日志（设备、系统、屏幕、网络、播放器能力，可分享）
+- 后台音频播放（`UIBackgroundModes: audio`）
+- 横屏支持（`LandscapeLeft/Right`）
 
 ---
 
 ## 站点技术分析
 
-### 接口清单（`/v1/` 前缀）
+### 接口清单
 
 ```
 /v1/runtime/bootstrap        启动配置（无需签名）
 /v1/announcements/manifest   公告
 /v1/suggest                  搜索建议
 /v1/threads                  AI 找片对话线程
-/v1/users/password/login     账号登录
+/v1/users/password/login     登录
 /v1/users/password/register  注册
 /v1/users/me                 用户信息 / 收藏 / 片库同步 / 配额
 /v1/users/me/favorites
@@ -124,7 +173,7 @@ APK 信息：`DongPianAI_0_1_29_vc30_external_updates_release_20261120_202136.ap
 /v1/tv-cast/ws
 ```
 
-### 请求签名机制（已逆向但未采用）
+### 请求签名（已逆向，未采用）
 
 ```
 算法      HMAC-SHA256
@@ -137,10 +186,10 @@ APK 信息：`DongPianAI_0_1_29_vc30_external_updates_release_20261120_202136.ap
          x-ai-movie-protocol-version: 2026-07-05.library-v2.playback-v1
 ```
 
-**实测结论**：用 Node.js 与 PowerShell 各实现一次、时间偏差校准到 5 秒内、请求头补全，服务端仍返回 `Invalid request signature`。
+实测：用 Node.js 与 PowerShell 各实现一次、时间偏差校准到 5 秒内、请求头补全，服务端仍返回 `Invalid request signature`。
 
 → 前端密钥不是服务端实际校验用的，或存在未公开的动态因子。
-→ **因此不采用纯原生方案**，改用 WKWebView：签名由网页自己的 JS 计算，永远跟站点同步。
+→ 因此不走纯原生方案，改用 WKWebView：签名由网页自己的 JS 计算，永远跟站点同步。
 
 ---
 
@@ -149,34 +198,27 @@ APK 信息：`DongPianAI_0_1_29_vc30_external_updates_release_20261120_202136.ap
 ```
 DongPianDi-iOS/
 ├── .github/workflows/build.yml   GitHub Actions 云编译（产出未签名 ipa）
-├── project.yml                   XcodeGen 配置
+├── project.yml                   XcodeGen 配置（版本号唯一来源）
 └── DongPianDi/
     ├── DongPianDiApp.swift       入口 + AppState + Channel + PlayerTarget
     ├── RootView.swift            主布局（频道栏 / 内容 / 底部 7 按钮 / 启动页）
     ├── WebContainer.swift        WKWebView + JS 拦截 + 导航代理
     ├── PlayerScreen.swift        原生播放器（AVPlayer + 状态机）
-    ├── PlayerControls.swift      播放器 UI（进度条 / 倍速 / 手势 / AirPlay / 画中画）
-    ├── Extras.swift              下载管理 + 设置 + 诊断 + 网络监测
+    ├── PlayerControls.swift      播放器 UI（进度条 / 倍速 / 片头片尾 / 手势）
+    ├── EpisodeMarks.swift        片头片尾存储（按剧记忆）
+    ├── Extras.swift              下载管理 + 设置 + 诊断 + 版本信息
     ├── Theme.swift               配色 + 启动页 + 登录面板
-    ├── Info.plist                ATS / 后台音频 / 文件共享 / 暗色 / 竖屏
-    └── Assets.xcassets/          AppIcon + AccentColor
+    ├── Info.plist                ATS / 后台音频 / 文件共享 / 横屏 / 暗色
+    └── Assets.xcassets/          AppIcon（1024×1024）+ AccentColor
 ```
 
 ---
 
 ## 编译与安装
 
-### 云端编译（推荐，无需 Mac）
+### 云端编译（无需 Mac）
 
-仓库已配置 GitHub Actions，推到 `main` 自动编译：
-
-```
-1. 修改代码 → 提交
-2. Actions 自动跑：XcodeGen → xcodebuild → 打包 ipa → 上传 artifact
-3. 从 Release 或 artifact 下载 ipa
-```
-
-关键编译参数：
+推到 `main` 自动触发：
 
 ```bash
 xcodebuild \
@@ -187,7 +229,7 @@ xcodebuild \
   ARCHS=arm64 ONLY_ACTIVE_ARCH=NO
 ```
 
-> Runner 必须用 `macos-latest`（`macos-14` 在免费账户会被直接取消），且仓库需为 **public**。
+> Runner 必须用 `macos-latest`（`macos-14` 在免费账户会被直接取消），仓库需为 **public**。
 
 ### 本地编译（有 Mac）
 
@@ -199,10 +241,10 @@ open DongPianDi.xcodeproj
 
 ### 安装
 
-ipa 未签名，配合 **TrollStore（巨魔）** 使用：
+ipa 未签名，配合 **TrollStore（巨魔）**：
 
 ```
-TrollStore → 设置 → Install from URL → 粘贴 Release 里的直链
+TrollStore → 设置 → Install from URL → 粘贴 Release 直链
 或：浏览器下载 ipa → 分享 → 用 TrollStore 打开
 ```
 
@@ -212,10 +254,11 @@ TrollStore → 设置 → Install from URL → 粘贴 Release 里的直链
 
 | 项 | 原因 |
 |---|---|
-| **弹幕** | 官方弹幕接口未在 dex 暴露 |
-| **片头片尾自动跳过** | 需要每集标记数据，接口未暴露 |
+| **分类浏览（电视剧/电影/动漫/综艺）** | 站点无此功能，只有首页 `<h3>` 标题 |
+| **弹幕（原生模式下）** | 需弹幕接口，dex 未暴露；可切网页播放器查看 |
+| **片头片尾自动识别** | 需每集标记数据，接口未暴露；现为手动打点 |
 | **词元配额显示** | 网页内有，原生层拿不到 |
-| **DLNA 投屏** | iOS 用 AirPlay 替代；不支持 AirPlay 的电视需额外实现 DLNA |
+| **DLNA 投屏** | iOS 用 AirPlay 替代 |
 | **应用内更新** | 巨魔安装，更新靠重新下载 ipa |
 | **MSE 播放器** | 若站点用 `blob:` 地址，拦截不到，需退回网页播放 |
 
@@ -233,8 +276,7 @@ TrollStore → 设置 → Install from URL → 粘贴 Release 里的直链
   "items": [
     { "label": "PG电子",   "target_url": "https://84159094.com"  },
     { "label": "开元棋牌", "target_url": "https://www.59646886.com" },
-    { "label": "V88体育",  "target_url": "https://www.88841085.com" },
-    { "label": "小雅直播", "target_url": "https://30153549.com"  }
+    { "label": "V88体育",  "target_url": "https://www.88841085.com" }
   ]
 }
 ```
@@ -247,15 +289,32 @@ TrollStore → 设置 → Install from URL → 粘贴 Release 里的直链
 
 ## 版本历史
 
-### v2.0.0（当前）
-- 新增原生 AVPlayer 播放器（JS 拦截 m3u8/mp4）
-- 倍速 7 档、画面适应 3 档、手势控制、画中画、AirPlay
-- 新增下载管理、设置页、诊断日志
-- 修复 iOS 17 专属 API（`onChange` 双参数、`.topBarTrailing`）
-- 域名白名单新增 `dongpian3.com`
-- 后台音频播放
+### v2.4.0
+- 频道栏改为站点真实页面（首页 / 追剧周表 / 短剧 / 片单 / 我的 / 搜索）
+- 删除不存在的「电视剧/电影/动漫/综艺」入口
+- 搜索频道自动聚焦站内搜索框
+
+### v2.3.0
+- **修复无限刷新循环**（删除首屏空白自动 reload 的错误重置逻辑）
+- 版本号改为从 Bundle 动态读取
+- 重建 Extras.swift（修复编码损坏导致的编译失败）
+
+### v2.2.0
+- 栏目 404 修复尝试（JS 点击网页 tab，但目标元素不存在）
+- 版本号写死问题修复
+- 横屏支持
+- 片头片尾按钮提到固定行
+
+### v2.1.0
+- 片头片尾手动打点
+- App 图标（1024×1024）
+- 弹幕模式切换
+
+### v2.0.0
+- 原生 AVPlayer 播放器（JS 拦截 m3u8/mp4）
+- 倍速 7 档、画面适应 3 档、手势、画中画、AirPlay
+- 下载管理、设置、诊断日志
 
 ### v1.0.0
 - SwiftUI 外壳 + WKWebView
-- 7 频道切换、进度条、前进/后退/刷新/登录
-- 登录态持久化（`WKWebsiteDataStore`）
+- 频道切换、进度条、前进/后退/刷新/登录
