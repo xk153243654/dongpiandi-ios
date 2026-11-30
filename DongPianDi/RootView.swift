@@ -1,7 +1,7 @@
 import SwiftUI
 import WebKit
 
-/// 主容器：原生外壳 + WKWebView
+/// 主容器：原生外壳 + WKWebView + 原生播放器
 struct RootView: View {
     @EnvironmentObject private var app: AppState
 
@@ -10,15 +10,12 @@ struct RootView: View {
             Theme.background.ignoresSafeArea()
 
             VStack(spacing: 0) {
-                // 顶部原生频道栏
                 ChannelBar()
 
-                // 网页主体
                 ZStack(alignment: .top) {
                     WebContainer()
                         .ignoresSafeArea(edges: .bottom)
 
-                    // 顶部加载进度条
                     if app.isLoading {
                         ProgressBar(value: app.progress)
                             .frame(height: 2)
@@ -26,11 +23,9 @@ struct RootView: View {
                     }
                 }
 
-                // 底部工具条
                 BottomBar()
             }
 
-            // 启动页
             if app.isLoading && app.progress < 0.05 {
                 SplashView()
                     .transition(.opacity)
@@ -41,6 +36,19 @@ struct RootView: View {
             LoginView()
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
+        }
+        .sheet(isPresented: $app.showDownloads) {
+            DownloadsView()
+        }
+        .sheet(isPresented: $app.showSettings) {
+            SettingsView()
+        }
+        .fullScreenCover(item: $app.playerTarget) { target in
+            PlayerScreen(
+                url: target.url,
+                title: target.title,
+                onClose: { app.closePlayer() }
+            )
         }
     }
 }
@@ -122,13 +130,19 @@ private struct BottomBar: View {
             barButton("arrow.clockwise", enabled: true) {
                 NotificationCenter.default.post(name: .reload, object: nil)
             }
+            barButton("arrow.down.circle", enabled: true) {
+                app.showDownloads = true
+            }
+            barButton("gearshape", enabled: true) {
+                app.showSettings = true
+            }
             barButton(app.isLoggedIn ? "person.crop.circle.fill" : "person.crop.circle",
                       enabled: true,
                       tint: app.isLoggedIn ? Theme.accent : Theme.textSecondary) {
                 app.showLoginSheet = true
             }
         }
-        .padding(.horizontal, 18)
+        .padding(.horizontal, 12)
         .padding(.top, 6)
         .padding(.bottom, 2)
         .background(Theme.surface)
@@ -141,8 +155,8 @@ private struct BottomBar: View {
                            _ action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: system)
-                .font(.system(size: 17, weight: .medium))
-                .frame(width: 44, height: 36)
+                .font(.system(size: 16, weight: .medium))
+                .frame(width: 40, height: 36)
                 .foregroundStyle(enabled ? tint : tint.opacity(0.3))
         }
         .disabled(!enabled)
