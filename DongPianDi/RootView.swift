@@ -90,7 +90,7 @@ private struct ChannelBar: View {
                 .padding(.horizontal, 12)
                 .padding(.vertical, 8)
             }
-            .onChange(of: app.currentChannel) { _, new in
+            .onChange(of: app.currentChannel) { new in
                 withAnimation { proxy.scrollTo(new, anchor: .center) }
             }
         }
