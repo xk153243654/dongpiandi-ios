@@ -47,6 +47,7 @@ struct RootView: View {
             PlayerScreen(
                 url: target.url,
                 title: target.title,
+                dramaKey: target.dramaKey,
                 onClose: { app.closePlayer() }
             )
         }
