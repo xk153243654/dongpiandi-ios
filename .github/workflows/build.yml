@@ -1,0 +1,152 @@
+name: Build Unsigned IPA
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: Build DongPianDi (unsigned)
+    runs-on: macos-14
+    timeout-minutes: 40
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Show Xcode version
+        run: |
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+
+      - name: Install XcodeGen
+        run: |
+          brew install xcodegen || true
+          xcodegen --version
+
+      - name: Generate Xcode project
+        run: |
+          cd "$GITHUB_WORKSPACE"
+          xcodegen generate --spec project.yml
+          ls -la
+
+      - name: Build (no code signing)
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -project DongPianDi.xcodeproj \
+            -scheme DongPianDi \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGN_ENTITLEMENTS="" \
+            ONLY_ACTIVE_ARCH=NO \
+            ARCHS=arm64 \
+            build | xcpretty || \
+          xcodebuild \
+            -project DongPianDi.xcodeproj \
+            -scheme DongPianDi \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            ONLY_ACTIVE_ARCH=NO \
+            ARCHS=arm64 \
+            build
+
+      - name: Package IPA
+        run: |
+          set -e
+          APP_PATH=$(find build/Build/Products/Release-iphoneos -maxdepth 1 -name "*.app" | head -n 1)
+          echo "App found: $APP_PATH"
+          if [ -z "$APP_PATH" ]; then
+            echo "ERROR: .app not found"
+            find build -name "*.app" || true
+            exit 1
+          fi
+
+          rm -rf Payload
+          mkdir -p Payload
+          cp -R "$APP_PATH" Payload/
+
+          # 确保可执行文件存在
+          APP_NAME=$(basename "$APP_PATH" .app)
+          ls -la "Payload/$APP_NAME.app"
+
+          zip -qry "DongPianDi-unsigned.ipa" Payload
+          ls -lh DongPianDi-unsigned.ipa
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: DongPianDi-ipa
+          path: DongPianDi-unsigned.ipa
+          retention-days: 30
+          if-no-files-found: error
+
+      # 生成手机可直接安装的直链（TrollStore「Install from URL」用）
+      - name: Publish direct download link
+        if: success()
+        run: |
+          set -e
+          SIZE=$(stat -f%z DongPianDi-unsigned.ipa)
+          echo "IPA size: $SIZE bytes"
+
+          # 主通道：0x0.st
+          URL=$(curl -sS -F "file=@DongPianDi-unsigned.ipa" -F "expires=72" https://0x0.st || true)
+          if [ -n "$URL" ] && [[ "$URL" == http* ]]; then
+            echo "DIRECT_URL=$URL" >> "$GITHUB_ENV"
+            echo "::notice title=IPA 直链::$URL"
+            echo "════════════════════════════════════════"
+            echo " TrollStore 安装地址："
+            echo " $URL"
+            echo "════════════════════════════════════════"
+          else
+            # 备用通道：catbox
+            URL2=$(curl -sS -F "reqtype=fileupload" -F "fileToUpload=@DongPianDi-unsigned.ipa" https://catbox.moe/user/api.php || true)
+            if [ -n "$URL2" ] && [[ "$URL2" == http* ]]; then
+              echo "DIRECT_URL=$URL2" >> "$GITHUB_ENV"
+              echo "::notice title=IPA 直链::$URL2"
+              echo "备用地址：$URL2"
+            else
+              echo "::warning title=直链生成失败::请从 Actions 页面下载 artifact"
+            fi
+          fi
+
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "## 懂片帝 iOS 构建结果"
+            echo ""
+            echo "| 项 | 值 |"
+            echo "|---|---|"
+            echo "| 状态 | ${{ job.status }} |"
+            echo "| 架构 | arm64 |"
+            echo "| 签名 | 无（TrollStore 专用） |"
+            if [ -n "$DIRECT_URL" ]; then
+              echo ""
+              echo "### 直链"
+              echo ""
+              echo "\`$DIRECT_URL\`"
+              echo ""
+              echo "TrollStore → 设置 → Install from URL → 粘贴上面的地址"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload build log on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-logs
+          path: build/Logs
+          retention-days: 7
+          if-no-files-found: ignore
