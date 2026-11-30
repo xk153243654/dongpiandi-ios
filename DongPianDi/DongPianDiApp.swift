@@ -70,52 +70,38 @@ final class AppState: ObservableObject {
 
 /// 顶部频道
 ///
-/// 注意：站点真实路由只有 `/`、`/updates`、`/short-drama`、`/playlists`、`/me`、`/player/:id`。
-/// 「电视剧 / 电影 / 动漫 / 综艺」是首页内部的分类 tab，没有独立 URL。
-/// 所以这里不写死路径，改为「直接点网页里的同名元素」，永远不会 404。
+/// 实测（Chrome CDP 抓渲染后 DOM）：站点只有这 5 个真实页面。
+/// 「电视剧 / 电影 / 动漫 / 综艺」在站点里只是首页的区块标题（<h3>），没有独立列表页，
+/// /library/* 一律 404。所以分类需求改由「搜索」承接。
 enum Channel: String, CaseIterable, Identifiable {
     case home = "首页"
-    case updates = "最近更新"
-    case series = "电视剧"
-    case movie = "电影"
-    case anime = "动漫"
-    case variety = "综艺"
+    case updates = "追剧周表"
     case shortDrama = "短剧"
+    case playlists = "片单"
+    case mine = "我的"
+    case search = "搜索"
 
     var id: String { rawValue }
 
-    /// 真实存在的路由；nil 表示需要点击网页内的 tab
-    var directPath: String? {
+    var path: String? {
         switch self {
         case .home:       return "/"
         case .updates:    return "/updates"
         case .shortDrama: return "/short-drama"
-        default:          return nil          // series / movie / anime / variety
-        }
-    }
-
-    /// 网页里要点击的文案（用于 JS 匹配）
-    var clickText: String {
-        switch self {
-        case .home:       return "首页"
-        case .updates:    return "最近更新"
-        case .series:     return "电视剧"
-        case .movie:      return "电影"
-        case .anime:      return "动漫"
-        case .variety:    return "综艺"
-        case .shortDrama: return "短剧"
+        case .playlists:  return "/playlists"
+        case .mine:       return "/me"
+        case .search:     return nil          // 站内搜索需要交互触发
         }
     }
 
     var symbol: String {
         switch self {
         case .home:       return "house.fill"
-        case .updates:    return "clock.arrow.circlepath"
-        case .series:     return "tv"
-        case .movie:      return "film"
-        case .anime:      return "sparkle"
-        case .variety:    return "theatermasks"
+        case .updates:    return "calendar"
         case .shortDrama: return "bolt.horizontal"
+        case .playlists:  return "square.stack"
+        case .mine:       return "person"
+        case .search:     return "magnifyingglass"
         }
     }
 }
