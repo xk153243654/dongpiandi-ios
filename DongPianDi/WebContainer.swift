@@ -185,7 +185,7 @@ struct WebContainer: UIViewRepresentable {
             observers.append(nc.addObserver(forName: .requestNextEpisode, object: nil, queue: .main) { [weak self] _ in
                 self?.app.closePlayer()
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
-                    self?.web?.evaluateJavaScript(Self.nextEpisodeJS) { _, _ in }
+                    self?.web?.evaluateJavaScript(WebContainer.nextEpisodeJS) { _, _ in }
                 }
             })
 
