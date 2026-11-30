@@ -207,8 +207,8 @@ struct SettingsView: View {
 
                     Section("关于") {
                         row("应用", "懂片帝 iOS")
-                        row("版本", "2.0.0")
-                        row("构建", "arm64 · unsigned")
+                        row("版本", AppInfo.version)
+                        row("构建", AppInfo.build)
                         row("Bundle ID", "com.yg.dongpiandi")
                         row("站点", AppState.baseURL.host ?? "-")
                     }
@@ -324,7 +324,24 @@ struct DiagView: View {
     }
 }
 
-// MARK: - 网络状态
+'// MARK: - 版本信息（从 Bundle 动态读取，永不写死）
+enum AppInfo {
+    static var version: String {
+        (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "?"
+    }
+    static var build: String {
+        let b = (Bundle.main.infoDictionary?["CFBundleVersion"] as? String) ?? "?"
+        return "\(b) · arm64"
+    }
+    static var bundleId: String {
+        (Bundle.main.infoDictionary?["CFBundleIdentifier"] as? String) ?? "?"
+    }
+    static var displayName: String {
+        (Bundle.main.infoDictionary?["CFBundleDisplayName"] as? String) ?? "懂片帝"
+    }
+}
+
+// MARK: - 网络状态'
 import Network
 final class NetworkMonitor: ObservableObject {
     static let shared = NetworkMonitor()
