@@ -89,7 +89,7 @@ struct LoginView: View {
                 VStack(spacing: 12) {
                     Button {
                         dismiss()
-                        NotificationCenter.default.post(name: .navigateChannel, object: Channel.aiSearch)
+                        NotificationCenter.default.post(name: .navigateChannel, object: Channel.home)
                     } label: {
                         Text(app.isLoggedIn ? "返回应用" : "打开网页登录")
                             .font(.system(size: 15, weight: .semibold))
