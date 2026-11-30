@@ -110,42 +110,20 @@ struct WebContainer: UIViewRepresentable {
     })();
     """
 
-    /// 点击网页里指定文案的 tab / 链接
-    static func clickJS(_ text: String) -> String {
-        let esc = text.replacingOccurrences(of: "\\", with: "\\\\")
-                      .replacingOccurrences(of: "'", with: "\\'")
-        return """
-        (function(){
-          var NAME = '\(esc)';
-          var sel = 'a,button,[role=tab],[role=button],[role=link],div,span,li,p';
-          var all = document.querySelectorAll(sel);
-          var vis = function(el){
-            return el && el.offsetParent !== null && el.getBoundingClientRect().width > 0;
-          };
-          // 1) 完全匹配
-          for (var i=0;i<all.length;i++){
-            var t = (all[i].innerText || '').trim();
-            if (t === NAME && vis(all[i])){
-              all[i].click();
-              return 'exact';
-            }
-          }
-          // 2) 前缀匹配（如「电视剧」匹配「电视剧大全」）
-          for (var j=0;j<all.length;j++){
-            var t2 = (all[j].innerText || '').trim();
-            if (t2.length > 0 && t2.length <= NAME.length + 6 && t2.indexOf(NAME) === 0 && vis(all[j])){
-              all[j].click();
-              return 'prefix';
-            }
-          }
-          // 3) 链接 href 兜底
-          var a = document.querySelector('a[href*="'+NAME+'"]');
-          if (a){ a.click(); return 'href'; }
-          return 'notfound';
-        })();
-        """
-    }
-
+    /// 聚焦站内搜索输入框
+    static let focusSearchJS = """
+    (function(){
+      var sels = ['input[type=search]','input[placeholder*="搜索"]','input[placeholder*="搜片"]','input[type=text]'];
+      for (var i=0;i<sels.length;i++){
+        var el = document.querySelector(sels[i]);
+        if (el){ el.focus(); try{ el.click(); }catch(e){} return 'focused'; }
+      }
+      // 退而求其次：找搜索按钮点开
+      var btn = document.querySelector('[aria-label*="搜索"],[title*="搜索"]');
+      if (btn){ btn.click(); return 'opened'; }
+      return 'none';
+    })();
+    """
     // MARK: - Coordinator
     final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
         private let app: AppState
@@ -194,27 +172,16 @@ struct WebContainer: UIViewRepresentable {
 
         deinit { observers.forEach { NotificationCenter.default.removeObserver($0) } }
 
-        /// 频道切换：有真实路由就跳转，没有就点网页里的 tab
+        /// 频道切换：全部走站点真实路由（实测存在），搜索额外触发聚焦
         private func switchTo(_ ch: Channel, web: WKWebView) {
-            if let path = ch.directPath {
-                var comps = URLComponents(url: AppState.baseURL, resolvingAgainstBaseURL: false)
-                comps?.path = path
-                if let url = comps?.url { web.load(URLRequest(url: url)) }
-            } else {
-                // 先确保在首页，再点 tab
-                let cur = web.url?.path ?? "/"
-                if cur != "/" {
-                    web.load(URLRequest(url: AppState.baseURL))
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) {
-                        web.evaluateJavaScript(WebContainer.clickJS(ch.clickText)) { _, _ in }
-                    }
-                } else {
-                    web.evaluateJavaScript(WebContainer.clickJS(ch.clickText)) { result, _ in
-                        if let s = result as? String, s == "notfound" {
-                            // 找不到就滚到顶部让用户自己选
-                            web.evaluateJavaScript("window.scrollTo({top:0,behavior:'smooth'});") { _, _ in }
-                        }
-                    }
+            var comps = URLComponents(url: AppState.baseURL, resolvingAgainstBaseURL: false)
+            comps?.path = ch.path ?? "/s"
+            if let url = comps?.url { web.load(URLRequest(url: url)) }
+
+            // 搜索页：加载后自动聚焦输入框
+            if ch == .search {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) {
+                    web.evaluateJavaScript(WebContainer.focusSearchJS) { _, _ in }
                 }
             }
         }
